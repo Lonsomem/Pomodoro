@@ -1,0 +1,875 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="물결 타이머" />
+  <meta name="theme-color" content="#0b1d26" />
+  <title>물결 뽀모도로 타이머</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Pretendard & Inter 웹폰트 (iOS 기본 Apple SD Gothic Neo 폴백 포함) -->
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard/dist/web/static/pretendard.css" />
+
+  <style>
+    :root {
+      --sat: env(safe-area-inset-top, 0px);
+      --sab: env(safe-area-inset-bottom, 0px);
+      --sal: env(safe-area-inset-left, 0px);
+      --sar: env(safe-area-inset-right, 0px);
+    }
+
+    * {
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      background-color: #0b1d26;
+      font-family: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo', 'Inter', sans-serif;
+      color: #f0f6f8;
+      touch-action: manipulation;
+    }
+
+    /* 전체 화면 배경 캔버스 */
+    #water-canvas {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100dvh;
+      display: block;
+      z-index: 0;
+    }
+
+    /* 숫자 폭 고정 */
+    .tabular-nums {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 은은한 텍스트 가독성 그림자 */
+    .soft-shadow {
+      text-shadow: 0 2px 24px rgba(4, 15, 22, 0.55), 0 1px 4px rgba(4, 15, 22, 0.35);
+    }
+
+    /* 절제된 글래스모피즘 버튼 */
+    .glass-btn {
+      background: rgba(255, 255, 255, 0.08);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.18);
+      transition: transform 0.18s ease, background-color 0.25s ease, opacity 0.6s ease, border-color 0.25s ease;
+    }
+
+    .glass-btn:active {
+      transform: scale(0.95);
+      background: rgba(255, 255, 255, 0.16);
+    }
+
+    /* 타이머 실행 중 컨트롤 영역 페이드 */
+    .controls-dimmed {
+      opacity: 0.26;
+    }
+    .controls-dimmed:hover,
+    .controls-dimmed:active {
+      opacity: 0.92;
+    }
+
+    /* 입력 필드 숫자 스핀 버튼 제거 */
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    input[type="number"] {
+      -moz-appearance: textfield;
+      user-select: text;
+      -webkit-user-select: text;
+    }
+
+    /* 오버레이 등장 애니메이션 */
+    .modal-backdrop {
+      transition: opacity 0.28s ease;
+    }
+    .modal-panel {
+      transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- 실시간 호수 수면 배경 캔버스 (WebGL + Canvas 2D 폴백) -->
+  <canvas id="water-canvas" aria-hidden="true"></canvas>
+
+  <!-- 메인 UI 레이어: 오직 날짜/요일, 현재 시간, 타이머만 표시 -->
+  <main
+    class="relative z-10 flex flex-col items-center justify-between w-full h-[100dvh] px-6"
+    style="padding-top: calc(var(--sat) + 2.5rem); padding-bottom: calc(var(--sab) + 3rem);"
+  >
+    <!-- 상단: 날짜 및 요일 + 현재 시간 -->
+    <header class="flex flex-col items-center text-center space-y-1.5 soft-shadow">
+      <p id="date-display" class="text-sm sm:text-base font-light tracking-wider text-slate-200/85">
+        2026년 12월 16일 수요일
+      </p>
+      <p id="clock-display" class="text-xl sm:text-2xl font-light tracking-widest text-slate-100/90 tabular-nums">
+        00:00
+      </p>
+    </header>
+
+    <!-- 중앙: 뽀모도로 타이머 (터치하여 분 설정) -->
+    <section class="flex flex-col items-center justify-center my-auto">
+      <button
+        id="timer-trigger"
+        type="button"
+        aria-label="타이머 시간 설정"
+        class="group relative flex flex-col items-center focus:outline-none rounded-3xl px-6 py-4 transition-transform duration-200 active:scale-95"
+      >
+        <span
+          id="timer-display"
+          class="text-[5.25rem] sm:text-[6.75rem] leading-none font-extralight tracking-tight text-white tabular-nums soft-shadow"
+        >
+          25:00
+        </span>
+      </button>
+
+      <!-- 타이머 종료 시 은은한 인라인 상태 메시지 (alert 미사용) -->
+      <p
+        id="status-toast"
+        class="h-6 mt-2 text-xs sm:text-sm font-light tracking-widest text-teal-100/85 opacity-0 transition-opacity duration-700 soft-shadow"
+        aria-live="polite"
+      >
+        시간이 완료되었습니다
+      </p>
+    </section>
+
+    <!-- 하단: 시작/일시정지 및 초기화 버튼 -->
+    <footer
+      id="controls-container"
+      class="flex items-center justify-center gap-4 transition-opacity duration-700"
+    >
+      <button
+        id="toggle-btn"
+        type="button"
+        class="glass-btn rounded-full px-9 py-3.5 text-sm sm:text-base font-normal tracking-wider text-white/95 min-w-[128px]"
+      >
+        시작
+      </button>
+      <button
+        id="reset-btn"
+        type="button"
+        class="glass-btn rounded-full px-7 py-3.5 text-sm sm:text-base font-light tracking-wider text-slate-200/85 min-w-[100px]"
+      >
+        초기화
+      </button>
+    </footer>
+  </main>
+
+  <!-- 미니멀 시간 설정 오버레이 -->
+  <div
+    id="settings-modal"
+    class="modal-backdrop fixed inset-0 z-20 flex items-center justify-center px-6 bg-slate-950/45 backdrop-blur-md opacity-0 pointer-events-none"
+    role="dialog"
+    aria-modal="true"
+    aria-label="타이머 시간 설정"
+  >
+    <div
+      id="settings-panel"
+      class="modal-panel w-full max-w-xs rounded-3xl bg-slate-900/65 border border-white/15 backdrop-blur-2xl p-6 shadow-2xl scale-95 opacity-0"
+    >
+      <div class="text-center mb-5">
+        <p class="text-sm font-light tracking-wider text-slate-200/90">집중 시간 설정 (분)</p>
+      </div>
+
+      <!-- 직접 숫자 입력 -->
+      <div class="flex items-center justify-center gap-2 mb-5">
+        <input
+          id="minutes-input"
+          type="number"
+          inputmode="numeric"
+          min="1"
+          max="180"
+          value="25"
+          aria-label="분 입력"
+          class="w-24 text-center text-3xl font-light tabular-nums text-white bg-white/10 border border-white/20 rounded-2xl py-2.5 focus:outline-none focus:border-teal-300/60"
+        />
+        <span class="text-base font-light text-slate-300">분</span>
+      </div>
+
+      <!-- 간단한 프리셋 -->
+      <div class="grid grid-cols-3 gap-2 mb-6">
+        <button type="button" data-preset="5" class="preset-btn glass-btn rounded-2xl py-2.5 text-sm font-light text-slate-100">5분 휴식</button>
+        <button type="button" data-preset="15" class="preset-btn glass-btn rounded-2xl py-2.5 text-sm font-light text-slate-100">15분</button>
+        <button type="button" data-preset="25" class="preset-btn glass-btn rounded-2xl py-2.5 text-sm font-light text-slate-100">25분</button>
+        <button type="button" data-preset="45" class="preset-btn glass-btn rounded-2xl py-2.5 text-sm font-light text-slate-100">45분</button>
+        <button type="button" data-preset="50" class="preset-btn glass-btn rounded-2xl py-2.5 text-sm font-light text-slate-100">50분</button>
+        <button type="button" data-preset="60" class="preset-btn glass-btn rounded-2xl py-2.5 text-sm font-light text-slate-100">60분</button>
+      </div>
+
+      <!-- 확인 / 닫기 -->
+      <div class="flex items-center gap-2.5">
+        <button
+          id="cancel-modal-btn"
+          type="button"
+          class="flex-1 rounded-2xl py-3 text-sm font-light text-slate-300 bg-white/5 border border-white/10 active:scale-95 transition"
+        >
+          취소
+        </button>
+        <button
+          id="apply-modal-btn"
+          type="button"
+          class="flex-1 rounded-2xl py-3 text-sm font-normal text-white bg-teal-600/55 border border-teal-300/30 active:scale-95 transition"
+        >
+          적용
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      'use strict';
+
+      /* =====================================================================
+         1. 실시간 날짜 / 요일 / 현재 시간 갱신
+      ===================================================================== */
+      const dateEl = document.getElementById('date-display');
+      const clockEl = document.getElementById('clock-display');
+      const WEEKDAYS = ['일요일', '월요일', '화요일', '수요일', '목요일', '금요일', '토요일'];
+
+      function updateDateTime() {
+        const now = new Date();
+        const year = now.getFullYear();
+        const month = now.getMonth() + 1;
+        const day = now.getDate();
+        const weekday = WEEKDAYS[now.getDay()];
+
+        const hours = String(now.getHours()).padStart(2, '0');
+        const minutes = String(now.getMinutes()).padStart(2, '0');
+
+        dateEl.textContent = `${year}년 ${month}월 ${day}일 ${weekday}`;
+        clockEl.textContent = `${hours}:${minutes}`;
+      }
+
+      updateDateTime();
+      setInterval(updateDateTime, 1000);
+
+      /* =====================================================================
+         2. Web Audio API - 맑은 물방울/싱잉볼 계열 알림음 (iOS Safari 대응)
+      ===================================================================== */
+      let audioCtx = null;
+
+      function unlockAudio() {
+        try {
+          const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContextClass) return;
+          if (!audioCtx) {
+            audioCtx = new AudioContextClass();
+          }
+          if (audioCtx.state === 'suspended') {
+            audioCtx.resume();
+          }
+        } catch (err) {
+          // 오디오 초기화 실패 시 조용히 무시
+        }
+      }
+
+      function playCalmChime() {
+        try {
+          unlockAudio();
+          if (!audioCtx) return;
+
+          const now = audioCtx.currentTime;
+          // 싱잉볼 배음 주파수 (잔잔하고 맑은 물의 울림)
+          const freqs = [396, 594, 792, 1188];
+          const gains = [0.22, 0.11, 0.06, 0.025];
+
+          freqs.forEach((freq, idx) => {
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(freq, now);
+            // 아주 미세한 피치 떨림으로 자연스러운 공명감 부여
+            osc.frequency.exponentialRampToValueAtTime(freq * 0.9985, now + 4.5);
+
+            gain.gain.setValueAtTime(0.0001, now);
+            gain.gain.exponentialRampToValueAtTime(gains[idx], now + 0.08);
+            gain.gain.exponentialRampToValueAtTime(0.0001, now + 4.8 - idx * 0.6);
+
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+
+            osc.start(now);
+            osc.stop(now + 5.0);
+          });
+
+          // 1.2초 뒤 은은한 물방울 여운 한 번 더
+          const dropTime = now + 1.25;
+          const dropOsc = audioCtx.createOscillator();
+          const dropGain = audioCtx.createGain();
+          dropOsc.type = 'sine';
+          dropOsc.frequency.setValueAtTime(528, dropTime);
+          dropOsc.frequency.exponentialRampToValueAtTime(792, dropTime + 0.12);
+
+          dropGain.gain.setValueAtTime(0.0001, dropTime);
+          dropGain.gain.exponentialRampToValueAtTime(0.12, dropTime + 0.03);
+          dropGain.gain.exponentialRampToValueAtTime(0.0001, dropTime + 1.8);
+
+          dropOsc.connect(dropGain);
+          dropGain.connect(audioCtx.destination);
+          dropOsc.start(dropTime);
+          dropOsc.stop(dropTime + 1.9);
+        } catch (err) {
+          // 오디오 재생 오류 방지
+        }
+      }
+
+      /* =====================================================================
+         3. Screen Wake Lock API (타이머 작동 중 화면 꺼짐 방지)
+      ===================================================================== */
+      let wakeLock = null;
+
+      async function requestWakeLock() {
+        if (!('wakeLock' in navigator)) return;
+        try {
+          if (wakeLock) return;
+          wakeLock = await navigator.wakeLock.request('screen');
+          wakeLock.addEventListener('release', () => {
+            wakeLock = null;
+          });
+        } catch (err) {
+          // 배터리 절약 모드 등에서 거부될 수 있음
+        }
+      }
+
+      async function releaseWakeLock() {
+        if (!wakeLock) return;
+        try {
+          await wakeLock.release();
+          wakeLock = null;
+        } catch (err) {
+          wakeLock = null;
+        }
+      }
+
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible' && isRunning) {
+          requestWakeLock();
+        }
+      });
+
+      /* =====================================================================
+         4. 뽀모도로 타이머 상태 및 제어
+      ===================================================================== */
+      const timerDisplay = document.getElementById('timer-display');
+      const timerTrigger = document.getElementById('timer-trigger');
+      const toggleBtn = document.getElementById('toggle-btn');
+      const resetBtn = document.getElementById('reset-btn');
+      const controlsContainer = document.getElementById('controls-container');
+      const statusToast = document.getElementById('status-toast');
+
+      const settingsModal = document.getElementById('settings-modal');
+      const settingsPanel = document.getElementById('settings-panel');
+      const minutesInput = document.getElementById('minutes-input');
+      const cancelModalBtn = document.getElementById('cancel-modal-btn');
+      const applyModalBtn = document.getElementById('apply-modal-btn');
+      const presetBtns = document.querySelectorAll('.preset-btn');
+
+      let defaultMinutes = 25;
+      let remainingSeconds = defaultMinutes * 60;
+      let isRunning = false;
+      let endTimeMs = null;
+      let timerInterval = null;
+      let toastTimeout = null;
+
+      function formatTimer(totalSec) {
+        const clamped = Math.max(0, Math.ceil(totalSec));
+        const mins = Math.floor(clamped / 60);
+        const secs = clamped % 60;
+        return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+      }
+
+      function renderTimer() {
+        timerDisplay.textContent = formatTimer(remainingSeconds);
+      }
+
+      function showToast(msg) {
+        statusToast.textContent = msg;
+        statusToast.classList.remove('opacity-0');
+        statusToast.classList.add('opacity-100');
+        clearTimeout(toastTimeout);
+        toastTimeout = setTimeout(() => {
+          statusToast.classList.remove('opacity-100');
+          statusToast.classList.add('opacity-0');
+        }, 5000);
+      }
+
+      function startTimer() {
+        unlockAudio();
+        if (remainingSeconds <= 0) {
+          remainingSeconds = defaultMinutes * 60;
+        }
+        isRunning = true;
+        endTimeMs = Date.now() + remainingSeconds * 1000;
+        toggleBtn.textContent = '일시정지';
+        controlsContainer.classList.add('controls-dimmed');
+        statusToast.classList.remove('opacity-100');
+        statusToast.classList.add('opacity-0');
+
+        requestWakeLock();
+
+        clearInterval(timerInterval);
+        timerInterval = setInterval(() => {
+          const diffSec = (endTimeMs - Date.now()) / 1000;
+          if (diffSec <= 0) {
+            remainingSeconds = 0;
+            renderTimer();
+            completeTimer();
+          } else {
+            remainingSeconds = diffSec;
+            renderTimer();
+          }
+        }, 250);
+      }
+
+      function pauseTimer() {
+        isRunning = false;
+        clearInterval(timerInterval);
+        timerInterval = null;
+        if (endTimeMs) {
+          remainingSeconds = Math.max(0, (endTimeMs - Date.now()) / 1000);
+          endTimeMs = null;
+        }
+        toggleBtn.textContent = '시작';
+        controlsContainer.classList.remove('controls-dimmed');
+        releaseWakeLock();
+        renderTimer();
+      }
+
+      function resetTimer() {
+        unlockAudio();
+        isRunning = false;
+        clearInterval(timerInterval);
+        timerInterval = null;
+        endTimeMs = null;
+        remainingSeconds = defaultMinutes * 60;
+        toggleBtn.textContent = '시작';
+        controlsContainer.classList.remove('controls-dimmed');
+        releaseWakeLock();
+        renderTimer();
+      }
+
+      function completeTimer() {
+        isRunning = false;
+        clearInterval(timerInterval);
+        timerInterval = null;
+        endTimeMs = null;
+        toggleBtn.textContent = '시작';
+        controlsContainer.classList.remove('controls-dimmed');
+        releaseWakeLock();
+        playCalmChime();
+        showToast('시간이 완료되었습니다');
+      }
+
+      toggleBtn.addEventListener('click', () => {
+        if (isRunning) {
+          pauseTimer();
+        } else {
+          startTimer();
+        }
+      });
+
+      resetBtn.addEventListener('click', resetTimer);
+
+      /* 설정 오버레이 열기/닫기 */
+      function openModal() {
+        unlockAudio();
+        minutesInput.value = defaultMinutes;
+        settingsModal.classList.remove('pointer-events-none', 'opacity-0');
+        settingsModal.classList.add('opacity-100');
+        settingsPanel.classList.remove('scale-95', 'opacity-0');
+        settingsPanel.classList.add('scale-100', 'opacity-100');
+      }
+
+      function closeModal() {
+        settingsModal.classList.remove('opacity-100');
+        settingsModal.classList.add('opacity-0', 'pointer-events-none');
+        settingsPanel.classList.remove('scale-100', 'opacity-100');
+        settingsPanel.classList.add('scale-95', 'opacity-0');
+        minutesInput.blur();
+      }
+
+      function applyMinutes(mins) {
+        const parsed = parseInt(mins, 10);
+        if (isNaN(parsed) || parsed < 1) return;
+        defaultMinutes = Math.min(180, Math.max(1, parsed));
+        resetTimer();
+        closeModal();
+      }
+
+      timerTrigger.addEventListener('click', openModal);
+      cancelModalBtn.addEventListener('click', closeModal);
+      applyModalBtn.addEventListener('click', () => applyMinutes(minutesInput.value));
+
+      settingsModal.addEventListener('click', (e) => {
+        if (e.target === settingsModal) closeModal();
+      });
+
+      presetBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const val = btn.getAttribute('data-preset');
+          minutesInput.value = val;
+          applyMinutes(val);
+        });
+      });
+
+      minutesInput.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          applyMinutes(minutesInput.value);
+        }
+      });
+
+      renderTimer();
+
+      /* =====================================================================
+         5. 사실적인 호수/강 수면 WebGL GLSL 셰이더 + Canvas 2D 폴백
+      ===================================================================== */
+      const canvas = document.getElementById('water-canvas');
+
+      function initWebGLWater() {
+        const gl = canvas.getContext('webgl', {
+          alpha: false,
+          antialias: false,
+          powerPreference: 'default',
+          preserveDrawingBuffer: false
+        }) || canvas.getContext('experimental-webgl');
+
+        if (!gl) return false;
+
+        const vertexShaderSrc = `
+          attribute vec2 a_pos;
+          void main() {
+            gl_Position = vec4(a_pos, 0.0, 1.0);
+          }
+        `;
+
+        // 사실적인 새벽/해질녘 호수 수면 프래그먼트 셰이더
+        // 다층 fBM 잔물결, 프레넬 반사, 안개 낀 먼 산, 수면 위 은은한 빛 반짝임
+        const fragmentShaderSrc = `
+          precision highp float;
+
+          uniform vec2 u_res;
+          uniform float u_time;
+
+          // 해시 및 부드러운 2D 밸류 노이즈
+          float hash(vec2 p) {
+            p = fract(p * vec2(123.34, 456.21));
+            p += dot(p, p + 45.32);
+            return fract(p.x * p.y);
+          }
+
+          float noise(vec2 p) {
+            vec2 i = floor(p);
+            vec2 f = fract(p);
+            vec2 u = f * f * (3.0 - 2.0 * f);
+            float a = hash(i);
+            float b = hash(i + vec2(1.0, 0.0));
+            float c = hash(i + vec2(0.0, 1.0));
+            float d = hash(i + vec2(1.0, 1.0));
+            return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+          }
+
+          // 회전 행렬을 이용한 다층 fBM (물결의 자연스러운 비등방성 표현)
+          const mat2 rotM = mat2(0.80, 0.60, -0.60, 0.80);
+
+          float fbm(vec2 p) {
+            float v = 0.0;
+            float a = 0.5;
+            for (int i = 0; i < 4; i++) {
+              v += a * noise(p);
+              p = rotM * p * 2.04 + vec2(1.7, 9.2);
+              a *= 0.5;
+            }
+            return v;
+          }
+
+          // 수면 높이장: 느리고 완만한 너울 + 미세한 잔물결
+          float waterHeight(vec2 p, float t) {
+            // 주 방향의 완만한 호수 너울
+            vec2 p1 = p * vec2(0.85, 2.2) + vec2(t * 0.14, -t * 0.22);
+            vec2 p2 = p * vec2(1.5, 3.6) + vec2(-t * 0.18, -t * 0.11);
+            float swell = fbm(p1) * 0.62 + fbm(p2) * 0.38;
+
+            // 미세한 표면 잔물결 (Gerstner 느낌의 뾰족한 마루)
+            float ripple1 = sin(p.x * 3.1 + p.y * 7.5 - t * 0.95 + swell * 2.4) * 0.045;
+            float ripple2 = sin(p.x * -2.4 + p.y * 11.2 - t * 1.25 + swell * 1.8) * 0.028;
+
+            return swell * 0.24 + ripple1 + ripple2;
+          }
+
+          // 하늘 및 안개 낀 먼 산의 색상 계산
+          vec3 getSkyAndMountains(vec2 dir, float horizonY) {
+            float y = max(dir.y, 0.0);
+
+            // 새벽/해질녘 차분한 청록~슬레이트 블루 그라데이션
+            vec3 zenith = vec3(0.035, 0.095, 0.145);
+            vec3 midSky = vec3(0.075, 0.195, 0.255);
+            vec3 horizonCol = vec3(0.24, 0.39, 0.44);
+
+            vec3 sky = mix(horizonCol, midSky, smoothstep(0.0, 0.28, y));
+            sky = mix(sky, zenith, smoothstep(0.22, 0.85, y));
+
+            // 은은한 달빛 / 새벽 여명 광원 (수평선 부근 중앙 약간 위)
+            vec2 lightPos = vec2(0.0, 0.14);
+            float lightDist = length((dir - lightPos) * vec2(0.75, 1.35));
+            float glow = exp(-lightDist * 3.4) * 0.42;
+            float core = exp(-lightDist * 14.0) * 0.32;
+            sky += vec3(0.68, 0.84, 0.88) * glow + vec3(0.85, 0.94, 0.96) * core;
+
+            // 얇은 새벽 구름층
+            float cloud = fbm(vec2(dir.x * 2.2 + u_time * 0.012, y * 5.0));
+            float cloudMask = smoothstep(0.04, 0.35, y) * (1.0 - smoothstep(0.35, 0.8, y));
+            sky = mix(sky, vec3(0.32, 0.47, 0.52), smoothstep(0.48, 0.78, cloud) * cloudMask * 0.22);
+
+            // 안개 낀 먼 산 실루엣 (2개 레이어)
+            float m1 = 0.045 + 0.045 * sin(dir.x * 2.1 + 0.8) + 0.025 * fbm(vec2(dir.x * 3.5, 1.2));
+            float m2 = 0.022 + 0.028 * sin(dir.x * 3.4 - 1.4) + 0.015 * fbm(vec2(dir.x * 6.0, 4.5));
+
+            vec3 farMountainCol = mix(vec3(0.11, 0.22, 0.27), horizonCol, 0.55);
+            vec3 nearMountainCol = mix(vec3(0.06, 0.14, 0.19), horizonCol, 0.28);
+
+            if (y < m1) {
+              float edge = smoothstep(m1, m1 - 0.008, y);
+              sky = mix(sky, farMountainCol, edge * 0.85);
+            }
+            if (y < m2) {
+              float edge = smoothstep(m2, m2 - 0.006, y);
+              sky = mix(sky, nearMountainCol, edge * 0.92);
+            }
+
+            // 수평선 물안개
+            float mist = exp(-y * 22.0);
+            sky = mix(sky, vec3(0.28, 0.44, 0.48), mist * 0.48);
+
+            return sky;
+          }
+
+          void main() {
+            vec2 uv = gl_FragCoord.xy / u_res.xy;
+            float aspect = u_res.x / u_res.y;
+            vec2 p = (uv - 0.5) * vec2(aspect, 1.0);
+
+            // 수평선 위치 (모바일 세로 화면에서 수면이 넉넉히 보이도록 상단 63% 지점)
+            float horizon = 0.13;
+            float t = u_time;
+
+            vec3 col;
+
+            if (p.y >= horizon) {
+              // 하늘 및 먼 산 영역
+              vec2 skyDir = vec2(p.x, p.y - horizon);
+              col = getSkyAndMountains(skyDir, horizon);
+            } else {
+              // 수면 영역: 원근 투영(Perspective projection)으로 사실적인 깊이감 구현
+              float dy = max(horizon - p.y, 0.0025);
+              float depth = 1.0 / dy; // 멀어질수록 커짐
+              vec2 waterUV = vec2(p.x * depth * 0.58, depth * 0.48);
+
+              // 유한 차분으로 수면 노멀(Normal) 계산
+              float eps = 0.035 + 0.015 * clamp(depth * 0.02, 0.0, 1.0);
+              float hC = waterHeight(waterUV, t);
+              float hX = waterHeight(waterUV + vec2(eps, 0.0), t);
+              float hZ = waterHeight(waterUV + vec2(0.0, eps), t);
+
+              // 거리에 따라 노멀 강도를 완만히 줄여 원거리 앨리어싱(깜빡임) 방지
+              float distFade = 1.0 / (1.0 + depth * 0.045);
+              vec3 normal = normalize(vec3((hC - hX) / eps * 0.52 * distFade, 1.0, (hC - hZ) / eps * 0.62 * distFade));
+
+              // 시선 벡터 및 반사 벡터
+              vec3 viewDir = normalize(vec3(p.x, -(horizon - p.y) * 1.15 - 0.12, -1.0));
+              vec3 reflDir = reflect(viewDir, normal);
+
+              // 반사된 하늘/산 색상 샘플링
+              vec2 reflSkyUV = vec2(p.x + normal.x * 0.55, max(0.001, (horizon - p.y) * 0.92 + normal.z * 0.35));
+              vec3 reflection = getSkyAndMountains(reflSkyUV, horizon);
+
+              // 깊은 호수의 본래 물색 (깊은 청록 ~ 짙은 블루)
+              vec3 deepWater = vec3(0.025, 0.088, 0.122);
+              vec3 shallowTeal = vec3(0.055, 0.175, 0.215);
+              vec3 waterBase = mix(deepWater, shallowTeal, clamp(hC * 2.2 + 0.25, 0.0, 1.0));
+
+              // 프레넬(Fresnel) 반사율 (Schlick 근사)
+              float cosTheta = clamp(dot(-viewDir, normal), 0.0, 1.0);
+              float fresnel = 0.06 + 0.94 * pow(1.0 - cosTheta, 4.2);
+              fresnel = clamp(fresnel * 0.92, 0.08, 0.92);
+
+              col = mix(waterBase, reflection, fresnel);
+
+              // 수면 위 은은하게 일렁이는 빛의 반짝임 (Specular shimmer)
+              vec3 lightDir = normalize(vec3(0.0, 0.24, -1.0));
+              vec3 halfVec = normalize(lightDir - viewDir);
+              float specBase = max(dot(normal, halfVec), 0.0);
+              float shimmer = pow(specBase, 95.0) * 0.95 + pow(specBase, 24.0) * 0.16;
+              // 중앙 수면 빛줄기 영역 제한
+              float pathMask = exp(-abs(p.x) * (2.6 + dy * 4.5));
+              col += vec3(0.76, 0.91, 0.95) * shimmer * pathMask * (0.45 + 0.55 * distFade);
+
+              // 수평선 부근 물안개 블렌딩 (하늘과 수면의 경계를 부드럽게)
+              float horizonMist = exp(-dy * 38.0);
+              col = mix(col, vec3(0.27, 0.43, 0.47), horizonMist * 0.72);
+            }
+
+            // 화면 상/하단 아주 은은한 비네팅 (텍스트 가독성 확보 및 몰입감)
+            float vignette = 1.0 - dot(uv - 0.5, uv - 0.5) * 0.45;
+            col *= vignette;
+
+            // 감마 보정 및 차분한 톤 매핑
+            col = col / (col + vec3(0.85)) * 1.15;
+            col = pow(max(col, 0.0), vec3(0.95));
+
+            gl_FragColor = vec4(col, 1.0);
+          }
+        `;
+
+        function compileShader(type, src) {
+          const shader = gl.createShader(type);
+          gl.shaderSource(shader, src);
+          gl.compileShader(shader);
+          if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+            gl.deleteShader(shader);
+            return null;
+          }
+          return shader;
+        }
+
+        const vs = compileShader(gl.VERTEX_SHADER, vertexShaderSrc);
+        const fs = compileShader(gl.FRAGMENT_SHADER, fragmentShaderSrc);
+        if (!vs || !fs) return false;
+
+        const program = gl.createProgram();
+        gl.attachShader(program, vs);
+        gl.attachShader(program, fs);
+        gl.linkProgram(program);
+        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return false;
+
+        gl.useProgram(program);
+
+        const buffer = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+        gl.bufferData(
+          gl.ARRAY_BUFFER,
+          new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+          gl.STATIC_DRAW
+        );
+
+        const posLoc = gl.getAttribLocation(program, 'a_pos');
+        gl.enableVertexAttribArray(posLoc);
+        gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+        const resLoc = gl.getUniformLocation(program, 'u_res');
+        const timeLoc = gl.getUniformLocation(program, 'u_time');
+
+        function resizeGL() {
+          // iPhone 60fps 최적화를 위해 DPR을 최대 1.5로 제한
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          const width = Math.floor(window.innerWidth * dpr);
+          const height = Math.floor(window.innerHeight * dpr);
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+            gl.viewport(0, 0, width, height);
+          }
+        }
+
+        resizeGL();
+        window.addEventListener('resize', resizeGL);
+
+        const startTime = performance.now();
+        function renderGL(now) {
+          const elapsed = (now - startTime) * 0.001;
+          gl.uniform2f(resLoc, canvas.width, canvas.height);
+          gl.uniform1f(timeLoc, elapsed);
+          gl.drawArrays(gl.TRIANGLES, 0, 6);
+          requestAnimationFrame(renderGL);
+        }
+
+        requestAnimationFrame(renderGL);
+        return true;
+      }
+
+      /* WebGL 미지원 환경용 Canvas 2D 폴백 */
+      function initCanvas2DFallback() {
+        const ctx = canvas.getContext('2d');
+        if (!ctx) return;
+
+        function resize2D() {
+          const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+          canvas.width = Math.floor(window.innerWidth * dpr);
+          canvas.height = Math.floor(window.innerHeight * dpr);
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        }
+
+        resize2D();
+        window.addEventListener('resize', resize2D);
+
+        function render2D(now) {
+          const t = now * 0.0008;
+          const w = window.innerWidth;
+          const h = window.innerHeight;
+          const horizon = h * 0.37;
+
+          // 하늘 그라데이션
+          const skyGrad = ctx.createLinearGradient(0, 0, 0, horizon);
+          skyGrad.addColorStop(0, '#091824');
+          skyGrad.addColorStop(0.6, '#143342');
+          skyGrad.addColorStop(1, '#3b646f');
+          ctx.fillStyle = skyGrad;
+          ctx.fillRect(0, 0, w, horizon);
+
+          // 호수 수면 그라데이션
+          const waterGrad = ctx.createLinearGradient(0, horizon, 0, h);
+          waterGrad.addColorStop(0, '#2e5662');
+          waterGrad.addColorStop(0.35, '#112f3d');
+          waterGrad.addColorStop(1, '#071721');
+          ctx.fillStyle = waterGrad;
+          ctx.fillRect(0, horizon, w, h - horizon);
+
+          // 잔잔한 수면 빛 반사 라인
+          ctx.save();
+          for (let i = 0; i < 48; i++) {
+            const prog = i / 48;
+            const y = horizon + Math.pow(prog, 1.8) * (h - horizon);
+            const waveX = Math.sin(t * 1.4 + i * 0.6) * (18 + prog * 35);
+            const lineW = (30 + prog * 140) * (0.6 + 0.4 * Math.sin(t * 2.0 + i));
+            const alpha = (1 - prog * 0.7) * 0.14;
+            ctx.fillStyle = `rgba(195, 232, 240, ${alpha.toFixed(3)})`;
+            ctx.fillRect(w * 0.5 - lineW * 0.5 + waveX, y, lineW, 1.5 + prog * 2);
+          }
+          ctx.restore();
+
+          requestAnimationFrame(render2D);
+        }
+
+        requestAnimationFrame(render2D);
+      }
+
+      window.onload = function () {
+        if (!initWebGLWater()) {
+          initCanvas2DFallback();
+        }
+      };
+    })();
+  </script>
+</body>
+</html>
